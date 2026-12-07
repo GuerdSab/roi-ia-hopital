@@ -702,6 +702,29 @@ const fmtDate = (iso) => { if (!iso) return ''; const d = new Date(iso + (iso.le
 const scoreColor = (s) => s == null ? '#5A6880' : s >= 4 ? '#0F6E56' : s >= 3 ? '#BA7517' : '#A32D2D';
 const scoreCls = (s) => s == null ? 'ns' : s >= 4 ? 'ok' : s >= 3 ? 'warn' : 'risk';
 
+/* ---------- sécurité : données venues d'un lien ou d'un fichier ----------
+   Un lien ?eval= ou un fichier importé peut avoir été fabriqué : on n'en garde que des valeurs
+   du bon type, et tout identifiant réinjecté dans un attribut onclick passe par jsArg(). */
+const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const safeId = (id) => (typeof id === 'string' && ID_RE.test(id)) ? id : null;
+const jsArg = (s) => esc(JSON.stringify(String(s)));   // argument de chaîne sûr dans un attribut onclick="f(…)"
+function toNum(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : undefined;
+  if (typeof v === 'string' && v.trim() !== '' && isFinite(+v)) return +v;
+  return undefined;
+}
+function numMap(o, keepNull) {
+  const out = {};
+  if (o && typeof o === 'object') Object.keys(o).forEach((k) => { const v = o[k]; if (keepNull && v === null) { out[k] = null; return; } const n = toNum(v); if (n !== undefined) out[k] = n; });
+  return out;
+}
+function cleanEr(er) {
+  if (!er || !Array.isArray(er.e) || !Array.isArray(er.r)) return null;
+  const f = (a) => a.map((x) => x === null ? null : (toNum(x) || 0));
+  return {e: f(er.e), r: f(er.r)};
+}
+const optStr = (v, dflt) => v ? String(v) : dflt;
+
 function toast(msg, ms) {
   const t = $('toast'); if (!t) return;
   t.textContent = msg; t.classList.add('show');
@@ -852,15 +875,15 @@ function decodeSnap(enc) {
 function stateToUrl() { return location.href.split('?')[0].split('#')[0] + '?eval=' + encodeURIComponent(encodeSnap(snapshot())); }
 function snapToState(ctx) {
   const s = freshState();
-  s.evalId = ctx.id || null; s.pn = ctx.pn || ''; s.dom = ctx.dom || ''; s.prof = ctx.prof || '';
-  s.stage = ctx.stage || D.STAGES[0]; s.si = ctx.si || ''; s.rh = ctx.rh || ''; s.ch = ctx.ch || '';
-  s.nature = ctx.nat || 'medical'; s.scores = migrateScores(ctx.sc); s.weights = Object.assign({}, ctx.wt || {});
-  s.wCustom = !!ctx.wc; s.calc = ctx.ca || {}; s.er = ctx.er || null; s.dt = ctx.dt || todayISO();
+  s.evalId = safeId(ctx.id); s.pn = optStr(ctx.pn, ''); s.dom = optStr(ctx.dom, ''); s.prof = optStr(ctx.prof, '');
+  s.stage = optStr(ctx.stage, D.STAGES[0]); s.si = optStr(ctx.si, ''); s.rh = optStr(ctx.rh, ''); s.ch = optStr(ctx.ch, '');
+  s.nature = optStr(ctx.nat, 'medical'); s.scores = migrateScores(numMap(ctx.sc, true)); s.weights = numMap(ctx.wt, true);
+  s.wCustom = !!ctx.wc; s.calc = numMap(ctx.ca); s.er = cleanEr(ctx.er); s.dt = optStr(ctx.dt, todayISO());
   return s;
 }
 function loadSnapshot(ctx, keepId) {
   state = snapToState(ctx);
-  if (!keepId) state.evalId = ctx.id || null;
+  if (!keepId) state.evalId = safeId(ctx.id);
   if (!state.evalId) { const twin = lsGet().find((x) => x.snap && x.snap.pn === state.pn && x.snap.dt === state.dt && x.snap.nat === state.nature && x.snap.prof === state.prof); if (twin) state.evalId = twin.id; }
   ensureWeights();
 }
@@ -967,7 +990,7 @@ function renderHome() {
   if (el) {
     if (last) {
       const v = verdictInfo(last.global);
-      el.innerHTML = '<div class="last-eval clickable" onclick="libOpen(\'' + last.id + '\')">' +
+      el.innerHTML = '<div class="last-eval clickable" onclick="libOpen(' + jsArg(last.id) + ')">' +
         '<div class="score" style="color:' + v.color + '">' + fmt1(last.global) + '<small style="font-size:12px;color:var(--muted)">/5</small></div>' +
         '<div class="meta"><strong>' + esc(last.name) + '</strong><span>' + esc(profileLabel(last.prof)) + ' · ' + esc(natureLabel(last.nat)) + ' · ' + esc(fmtDate(last.dt)) + '</span></div>' +
         '<span class="btn btn-sm btn-navy">Reprendre →</span></div>';
@@ -1503,7 +1526,7 @@ function renderPicker() {
   const list = libAll(); const el = $('cmpPicker'); if (!el) return;
   const m = CMP_MODES[cmpMode];
   let html = '<div class="h3" style="margin-top:0">Évaluations enregistrées <span class="small" style="font-weight:500">(' + m.min + (m.max > m.min ? ' à ' + m.max : '') + ' à sélectionner)</span></div>';
-  html += list.length ? list.map((it) => '<div class="pick-item' + (cmpSel[it.id] ? ' sel' : '') + '" onclick="togglePick(\'' + it.id + '\')"><div class="pk-chk"></div><div class="pk-meta"><strong>' + esc(it.name) + '</strong><span>' + esc(profileLabel(it.prof)) + ' · ' + esc(natureLabel(it.nat)) + ' · ' + esc(fmtDate(it.dt)) + '</span></div><div class="pk-score" style="color:' + scoreColor(it.global) + '">' + fmt1(it.global) + '</div></div>').join('')
+  html += list.length ? list.map((it) => '<div class="pick-item' + (cmpSel[it.id] ? ' sel' : '') + '" onclick="togglePick(' + jsArg(it.id) + ')"><div class="pk-chk"></div><div class="pk-meta"><strong>' + esc(it.name) + '</strong><span>' + esc(profileLabel(it.prof)) + ' · ' + esc(natureLabel(it.nat)) + ' · ' + esc(fmtDate(it.dt)) + '</span></div><div class="pk-score" style="color:' + scoreColor(it.global) + '">' + fmt1(it.global) + '</div></div>').join('')
     : '<div class="empty" style="padding:14px">Aucune évaluation enregistrée pour l’instant. Terminez une évaluation (elle s’enregistre automatiquement) ou collez des liens ci-dessous.</div>';
   html += '<div class="h3">Ou coller des liens de sauvegarde</div><div class="field"><textarea id="cmpLinks" placeholder="Un lien (ou code) par ligne…" rows="3"></textarea></div>' +
     (cmpPasted.length ? '<div class="small" style="margin-bottom:8px">' + cmpPasted.length + ' lien(s) ajouté(s) : ' + cmpPasted.map((p) => esc(p.pn || 'sans nom')).join(', ') + ' <button class="btn btn-sm btn-secondary" onclick="cmpPasted=[];renderPicker()">effacer</button></div>' : '') +
@@ -1595,7 +1618,7 @@ function suiviHtml(evs) {
 function renderLibrary() {
   const list = libAll(), el = $('libList'); if (!el) return;
   if (!list.length) { el.innerHTML = '<div class="empty"><div class="big">🗂️</div>Aucune évaluation enregistrée sur cet appareil.<br>Les évaluations s’enregistrent automatiquement à l’affichage des résultats.<br><br><button class="btn btn-primary" onclick="startNewEval()">Commencer une évaluation</button></div>'; return; }
-  el.innerHTML = list.map((it) => { const v = verdictInfo(it.global); return '<div class="lib-card"><div class="l-score" style="background:' + v.color + '">' + fmt1(it.global) + '<small>/5</small></div><div class="l-meta clickable" onclick="libOpen(\'' + it.id + '\')"><strong>' + esc(it.name) + '</strong><span>' + esc(it.dom || 'domaine non précisé') + '</span><span>' + esc(profileLabel(it.prof)) + ' · ' + esc(natureLabel(it.nat)) + ' · ' + esc(fmtDate(it.dt)) + '</span></div><div class="l-actions"><button title="Ouvrir" onclick="libOpen(\'' + it.id + '\')">📂</button><button title="Copier le lien" onclick="libCopy(\'' + it.id + '\')">🔗</button><button title="Dupliquer (nouveau point de suivi)" onclick="libDup(\'' + it.id + '\')">⧉</button><button title="Renommer" onclick="libRenamePrompt(\'' + it.id + '\')">✏️</button><button title="Supprimer" onclick="libDel(\'' + it.id + '\')">🗑</button></div></div>'; }).join('');
+  el.innerHTML = list.map((it) => { const v = verdictInfo(it.global); return '<div class="lib-card"><div class="l-score" style="background:' + v.color + '">' + fmt1(it.global) + '<small>/5</small></div><div class="l-meta clickable" onclick="libOpen(' + jsArg(it.id) + ')"><strong>' + esc(it.name) + '</strong><span>' + esc(it.dom || 'domaine non précisé') + '</span><span>' + esc(profileLabel(it.prof)) + ' · ' + esc(natureLabel(it.nat)) + ' · ' + esc(fmtDate(it.dt)) + '</span></div><div class="l-actions"><button title="Ouvrir" onclick="libOpen(' + jsArg(it.id) + ')">📂</button><button title="Copier le lien" onclick="libCopy(' + jsArg(it.id) + ')">🔗</button><button title="Dupliquer (nouveau point de suivi)" onclick="libDup(' + jsArg(it.id) + ')">⧉</button><button title="Renommer" onclick="libRenamePrompt(' + jsArg(it.id) + ')">✏️</button><button title="Supprimer" onclick="libDel(' + jsArg(it.id) + ')">🗑</button></div></div>'; }).join('');
 }
 function libOpen(id) { const it = libGet(id); if (!it) return; loadSnapshot(it.snap); state.evalId = id; if (it.done) { state.rmDone = it.done.rm || {}; state.clDone = it.done.cl || {}; } state.step = 2; showScreen('eval'); }
 function libCopy(id) { const it = libGet(id); if (!it) return; const u = location.href.split('?')[0].split('#')[0] + '?eval=' + encodeURIComponent(encodeSnap(it.snap)); copyText(u).then((ok) => toast(ok ? 'Lien copié' : 'Copie impossible')); }
@@ -1618,7 +1641,7 @@ function libExportAll() {
 function libImportFile(input) {
   const f = input.files && input.files[0]; if (!f) return;
   const rd = new FileReader();
-  rd.onload = () => { try { const j = JSON.parse(rd.result); const arr = Array.isArray(j) ? j : (j.evals || []); const cur = lsGet(); let n = 0; arr.forEach((it) => { if (it && it.snap && it.snap.sc) { if (!it.id) it.id = uid(); const i = cur.findIndex((x) => x.id === it.id); if (i >= 0) cur[i] = it; else cur.push(it); n++; } }); lsSet(cur); updateLibBadge(); renderLibrary(); toast(n + ' évaluation(s) importée(s)'); } catch (e) { toast('Fichier non reconnu'); } };
+  rd.onload = () => { try { const j = JSON.parse(rd.result); const arr = Array.isArray(j) ? j : (j.evals || []); const cur = lsGet(); let n = 0; arr.forEach((it) => { if (it && it.snap && it.snap.sc) { if (!safeId(it.id)) it.id = uid(); const i = cur.findIndex((x) => x.id === it.id); if (i >= 0) cur[i] = it; else cur.push(it); n++; } }); lsSet(cur); updateLibBadge(); renderLibrary(); toast(n + ' évaluation(s) importée(s)'); } catch (e) { toast('Fichier non reconnu'); } };
   rd.readAsText(f); input.value = '';
 }
 
